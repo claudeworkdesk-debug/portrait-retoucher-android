@@ -35,6 +35,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
@@ -59,7 +62,17 @@ private val SmallPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> Unit) {
+fun EditorScreen(
+    vm: EditorViewModel,
+    onOpen: () -> Unit,
+    onExport: () -> Unit,
+    onAddToPrint: () -> Unit,
+    onPrint: () -> Unit
+) {
+    var showPrint by remember { mutableStateOf(false) }
+    if (showPrint) {
+        PrintDialog(vm, onAddToPrint, onPrint) { showPrint = false }
+    }
     val scope = rememberCoroutineScope()
     val sheetState = rememberStandardBottomSheetState(
         initialValue = SheetValue.PartiallyExpanded,
@@ -77,7 +90,7 @@ fun EditorScreen(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> Unit) 
         sheetPeekHeight = 168.dp + navBar,
         sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         topBar = {
-            TopToolbar(vm, onOpen, onExport)
+            TopToolbar(vm, onOpen, onExport) { showPrint = true }
         },
         sheetContent = {
             Column(
@@ -153,7 +166,7 @@ fun EditorScreen(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> Unit) 
 }
 
 @Composable
-private fun TopToolbar(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> Unit) {
+private fun TopToolbar(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> Unit, onPrintMenu: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -161,13 +174,27 @@ private fun TopToolbar(vm: EditorViewModel, onOpen: () -> Unit, onExport: () -> 
             .statusBarsPadding()
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Text(
-            "msphotodesign.pl",
-            color = Palette.Gold,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "msphotodesign.pl",
+                color = Palette.Gold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            TextButton(onClick = onPrintMenu, contentPadding = SmallPadding) {
+                val n = vm.printQueue.size
+                Text(
+                    if (n > 0) "Drukuj ($n)" else "Drukuj",
+                    color = Palette.Gold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -338,4 +365,96 @@ private fun LabeledSlider(
             )
         )
     }
+}
+
+@Composable
+private fun PrintDialog(
+    vm: EditorViewModel,
+    onAddToPrint: () -> Unit,
+    onPrint: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val queue = vm.printQueue
+    val pages = (queue.size + 1) / 2
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Card,
+        titleContentColor = Palette.Text,
+        textContentColor = Palette.Text,
+        title = { Text("Wydruk – Canon SELPHY CP1500", fontSize = 17.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "2 zdjęcia na 1 stronie (pocztówka 100×148 mm). Drukarkę wybierzesz w systemowym oknie druku " +
+                        "(SELPHY musi być w tej samej sieci Wi‑Fi, a w telefonie włączona usługa druku, np. Canon Print Service lub Mopria).",
+                    color = Palette.TextDim,
+                    fontSize = 12.sp
+                )
+                Text(
+                    "W kolejce: ${queue.size} zdj. → $pages str.",
+                    color = Palette.Gold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Button(
+                    onClick = onAddToPrint,
+                    enabled = vm.hasImage && !vm.exporting && !vm.loading,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Palette.CardHigh,
+                        contentColor = Palette.Gold,
+                        disabledContainerColor = Palette.CardHigh,
+                        disabledContentColor = Palette.TextDim
+                    )
+                ) { Text("Dodaj bieżące zdjęcie do wydruku", fontSize = 13.sp) }
+                queue.forEachIndexed { i, _ ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Zdjęcie ${i + 1} (strona ${i / 2 + 1})", fontSize = 13.sp)
+                        TextButton(onClick = { vm.removeFromPrintQueue(i) }, contentPadding = SmallPadding) {
+                            Text("Usuń", color = Palette.TextDim, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Powiel zdjęcie, gdy na stronie jest jedno", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = vm.duplicateSingle,
+                        onCheckedChange = { vm.duplicateSingle = it },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Palette.Gold,
+                            checkedThumbColor = Palette.Obsidian,
+                            uncheckedTrackColor = Palette.Outline,
+                            uncheckedThumbColor = Palette.TextDim
+                        )
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onPrint()
+                },
+                enabled = queue.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.Gold, contentColor = Palette.Obsidian)
+            ) { Text("Drukuj", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { vm.clearPrintQueue() }, enabled = queue.isNotEmpty()) {
+                    Text("Wyczyść", color = Palette.TextDim)
+                }
+                TextButton(onClick = onDismiss) { Text("Zamknij", color = Palette.Gold) }
+            }
+        }
+    )
 }

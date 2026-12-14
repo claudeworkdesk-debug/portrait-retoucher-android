@@ -193,8 +193,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ eksport (pełna rozdzielczość)
 
-    fun export() {
-        val uri = sourceUri ?: return
+    // --- kolejka wydruku (zdjęcia już obrobione i zapisane jako JPG)
+    var printQueue by mutableStateOf<List<Uri>>(emptyList())
+        private set
+    var duplicateSingle by mutableStateOf(false)
+
+    fun clearPrintQueue() {
+        printQueue = emptyList()
+    }
+
+    fun removeFromPrintQueue(index: Int) {
+        printQueue = printQueue.filterIndexed { i, _ -> i != index }
+    }
+
+    fun export() = runFullRes { uri ->
+        messages.tryEmit("Zapisano w galerii: Pictures/${ImageIO.ALBUM}")
+    }
+
+    /** Eksportuje bieżące zdjęcie (pełna rozdzielczość) i dodaje je do kolejki wydruku. */
+    fun addToPrintQueue() = runFullRes { uri ->
+        printQueue = printQueue + uri
+        messages.tryEmit("Dodano do wydruku (w kolejce: ${printQueue.size}). Kopia JPG zapisana w galerii.")
+    }
+
+    private fun runFullRes(onDone: (Uri) -> Unit) {
+        val source = sourceUri ?: return
         if (exporting) return
         val persons = persons
         val global = global
@@ -202,9 +225,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             exporting = true
             try {
-                withContext(Dispatchers.Default) {
+                val saved = withContext(Dispatchers.Default) {
                     val ctx = getApplication<Application>()
-                    val full = ImageIO.decodeOriented(ctx, uri, null)
+                    val full = ImageIO.decodeOriented(ctx, source, null)
                     val check = {}
                     for (i in geos.indices) {
                         val p = persons.getOrNull(i) ?: continue
@@ -213,10 +236,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         RetouchEngine.applyFace(full, a, p, check)
                     }
                     RetouchEngine.applyGlobal(full, global, check)
-                    ImageIO.saveJpeg(ctx, full, 96)
+                    val uri = ImageIO.saveJpeg(ctx, full, 96)
                     full.recycle()
+                    uri
                 }
-                messages.tryEmit("Zapisano w galerii: Pictures/${ImageIO.ALBUM}")
+                onDone(saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
